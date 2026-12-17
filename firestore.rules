@@ -23,6 +23,10 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isPublicReview(reviewId) {
+      return get(/databases/$(database)/documents/dishReviews/$(reviewId)).data.visibility == 'PUBLIC';
+    }
+
     function isValidScore(v) {
       return (v is int || v is float) && v >= 1.0 && v <= 10.0;
     }
@@ -270,12 +274,10 @@ service cloud.firestore {
     match /dishReviews/{reviewId} {
       allow get: if isSignedIn() && isValidId(reviewId) &&
                     (existing().userId == request.auth.uid ||
-                     existing().visibility == 'PUBLIC' ||
-                     existing().visibility == 'TASTE_TWINS');
+                     existing().visibility == 'PUBLIC');
       allow list: if isSignedIn() &&
                      (resource.data.userId == request.auth.uid ||
-                      resource.data.visibility == 'PUBLIC' ||
-                      resource.data.visibility == 'TASTE_TWINS');
+                      resource.data.visibility == 'PUBLIC');
 
       allow create: if isSignedIn() &&
                        isValidId(reviewId) &&
@@ -300,7 +302,7 @@ service cloud.firestore {
                             'visibility', 'locationMode', 'updatedAt'
                           ])) ||
                          // Action 2: Community member Co-Signs Crack or Calls Wack
-                         ((existing().visibility == 'PUBLIC' || existing().visibility == 'TASTE_TWINS') &&
+                         (existing().visibility == 'PUBLIC' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'cosignCount', 'callWackCount', 'updatedAt'
                           ]))
@@ -320,12 +322,13 @@ service cloud.firestore {
                          incoming().userId == request.auth.uid &&
                          incoming().reviewId == reviewId &&
                          isValidReviewReaction(incoming()) &&
-                         exists(/databases/$(database)/documents/dishReviews/$(reviewId));
+                         isPublicReview(reviewId);
 
         allow update: if isSignedIn() &&
                          isValidId(reviewId) &&
                          isValidId(userId) &&
                          request.auth.uid == userId &&
+                         isPublicReview(reviewId) &&
                          isValidReviewReaction(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().reviewId == existing().reviewId &&

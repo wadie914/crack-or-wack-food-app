@@ -132,6 +132,7 @@ class CrackOrWackRepository(
         emitAll(
             db.collection("dishReviews")
                 .whereEqualTo("visibility", "TASTE_TWINS")
+                .whereEqualTo("userId", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(DishReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

@@ -240,22 +240,33 @@ test("DishReviews enforces parent dish existence, privacy visibility isolation, 
   // Seed parent dish
   await assertSucceeds(aliceDb.collection("viralDishes").doc("dish_scallops").set(validViralDish(ALICE_UID, ts)));
 
-  // Public and Private reviews succeed
+  // Public, Taste Twins, and Private reviews succeed for their author
   await assertSucceeds(
     aliceDb.collection("dishReviews").doc("rev_public").set(validDishReview(ALICE_UID, "dish_scallops", "PUBLIC", ts))
+  );
+  await assertSucceeds(
+    aliceDb.collection("dishReviews").doc("rev_twins").set(validDishReview(ALICE_UID, "dish_scallops", "TASTE_TWINS", ts))
   );
   await assertSucceeds(
     aliceDb.collection("dishReviews").doc("rev_private").set(validDishReview(ALICE_UID, "dish_scallops", "PRIVATE", ts))
   );
 
-  // Bob can query PUBLIC reviews and read rev_public, but CANNOT read Alice's PRIVATE journal review
+  // Bob can query PUBLIC reviews but cannot read Alice's private or Taste Twins reviews
   await assertSucceeds(bobDb.collection("dishReviews").where("visibility", "==", "PUBLIC").get());
   await assertSucceeds(bobDb.collection("dishReviews").doc("rev_public").get());
+  await assertFails(bobDb.collection("dishReviews").doc("rev_twins").get());
+  await assertFails(bobDb.collection("dishReviews").where("visibility", "==", "TASTE_TWINS").get());
   await assertFails(bobDb.collection("dishReviews").doc("rev_private").get());
   await assertFails(bobDb.collection("dishReviews").get());
 
-  // Alice can query all her own reviews including PRIVATE
+  // Alice can query her own reviews, including private and Taste Twins entries
   await assertSucceeds(aliceDb.collection("dishReviews").where("userId", "==", ALICE_UID).get());
+  await assertSucceeds(
+    aliceDb.collection("dishReviews")
+      .where("visibility", "==", "TASTE_TWINS")
+      .where("userId", "==", ALICE_UID)
+      .get()
+  );
 
   // Bob can Co-Sign Crack on a public review & write his own reaction doc
   await assertSucceeds(
@@ -264,10 +275,25 @@ test("DishReviews enforces parent dish existence, privacy visibility isolation, 
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+  await assertFails(
+    bobDb.collection("dishReviews").doc("rev_twins").update({
+      cosignCount: 1,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
   await assertSucceeds(
     bobDb.collection("dishReviews").doc("rev_public").collection("reactions").doc(BOB_UID).set({
       userId: BOB_UID,
       reviewId: "rev_public",
+      reaction: "COSIGN_CRACK",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("dishReviews").doc("rev_private").collection("reactions").doc(BOB_UID).set({
+      userId: BOB_UID,
+      reviewId: "rev_private",
       reaction: "COSIGN_CRACK",
       createdAt: ts,
       updatedAt: ts,

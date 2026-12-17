@@ -685,6 +685,13 @@ fun RateDishScreen(
                             )
                         }
                     }
+                    if (draft.visibility == ReviewVisibility.TASTE_TWINS) {
+                        Text(
+                            "Taste Twin sharing isn't available yet. This review will only be visible to you.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SesameMist
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
