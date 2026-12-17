@@ -1,0 +1,6 @@
+{
+  "name": "Crack or Wack",
+  "description": "Community dish rating app evaluating individual plates from Crack to Wack with 4-axis granular sliders, 5-axis Flavor DNA, guided 3D plate scans, Google Places venue detection, and Gemini AI dish intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

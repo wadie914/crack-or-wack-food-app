@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Dual-mode foodie profile with Real Identity, Custom Avatar Persona, Flavor DNA radar, and privacy preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Real identity display name." },
+        "avatarHandle": { "type": "string", "description": "Custom persona handle." },
+        "activeMode": { "type": "string", "enum": ["REAL", "AVATAR"], "description": "Currently active profile display mode." },
+        "bio": { "type": "string", "description": "Short foodie bio." },
+        "homeCity": { "type": "string", "description": "User home city." },
+        "favoriteCuisines": { "type": "array", "description": "Up to 10 favorite cuisine labels." },
+        "realPhotoUrl": { "type": "string", "description": "Profile photo URL from Google account or local picker." },
+        "mascotAvatarPath": { "type": "string", "description": "Local path or URI to Gemini-generated food mascot avatar." },
+        "mascotPrompt": { "type": "string", "description": "Prompt used to generate the mascot avatar." },
+        "unlockedBadges": { "type": "array", "description": "Up to 20 unlocked foodie achievement badges." },
+        "flavorDna": { "type": "object", "description": "5-axis Flavor DNA scores: umami, heat, acid, sweet, crunch (1.0-10.0)." },
+        "calibrated": { "type": "boolean", "description": "Whether the 3-dish Flavor Calibration onboarding quiz was completed." },
+        "reviewCount": { "type": "integer", "description": "Total number of reviews authored by the user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarHandle",
+        "activeMode",
+        "bio",
+        "homeCity",
+        "favoriteCuisines",
+        "realPhotoUrl",
+        "mascotAvatarPath",
+        "mascotPrompt",
+        "unlockedBadges",
+        "flavorDna",
+        "calibrated",
+        "reviewCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ViralDish": {
+      "title": "ViralDish",
+      "description": "Community-aggregated individual dish record tied to a venue with Crack vs Wack ratio, 4-axis averages, 5-axis flavor averages, and Gemini consensus.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "description": "UID of the user who first logged the dish." },
+        "feedScope": { "type": "string", "enum": ["PUBLIC"], "description": "Rule-enforced public feed scope." },
+        "dishName": { "type": "string", "description": "Dish name." },
+        "placeId": { "type": "string", "description": "Google Places ID when available." },
+        "restaurantName": { "type": "string", "description": "Venue or restaurant name." },
+        "address": { "type": "string", "description": "Street address." },
+        "neighborhood": { "type": "string", "description": "Neighborhood or city district." },
+        "mapsUrl": { "type": "string", "description": "Google Maps deep link." },
+        "cuisineTag": { "type": "string", "description": "Primary cuisine category." },
+        "coverPhotoRef": { "type": "string", "description": "Bundled drawable key or photo URI." },
+        "crackCount": { "type": "integer", "description": "Count of CRACK verdicts." },
+        "wackCount": { "type": "integer", "description": "Count of WACK verdicts." },
+        "reviewCount": { "type": "integer", "description": "Total review count." },
+        "crackRatio": { "type": "number", "description": "Ratio of CRACK verdicts from 0.0 to 1.0." },
+        "averageCompositeScore": { "type": "number", "description": "Weighted composite score from 1.0 to 10.0." },
+        "axisAverages": { "type": "object", "description": "4-axis averages: taste, freshness, doneness, presentation." },
+        "flavorAverages": { "type": "object", "description": "5-axis flavor averages: umami, heat, acid, sweet, crunch." },
+        "aiConsensusSummary": { "type": "string", "description": "Gemini AI community consensus summary." },
+        "trendingVelocity": { "type": "number", "description": "Trending velocity score 0.0-100.0." },
+        "primaryTags": { "type": "array", "description": "Up to 12 trending viral tags." },
+        "latitude": { "type": "number", "description": "Venue latitude." },
+        "longitude": { "type": "number", "description": "Venue longitude." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "createdBy",
+        "feedScope",
+        "dishName",
+        "placeId",
+        "restaurantName",
+        "address",
+        "neighborhood",
+        "mapsUrl",
+        "cuisineTag",
+        "coverPhotoRef",
+        "crackCount",
+        "wackCount",
+        "reviewCount",
+        "crackRatio",
+        "averageCompositeScore",
+        "axisAverages",
+        "flavorAverages",
+        "aiConsensusSummary",
+        "trendingVelocity",
+        "primaryTags",
+        "latitude",
+        "longitude",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DishReview": {
+      "title": "DishReview",
+      "description": "Individual structured dish review with 4-axis granular sliders, 5-axis Flavor DNA, spatial tasting pins, 3D scan frames, and privacy controls.",
+      "type": "object",
+      "properties": {
+        "dishId": { "type": "string", "description": "Document ID of the parent viralDish." },
+        "dishName": { "type": "string", "description": "Denormalized dish name." },
+        "restaurantName": { "type": "string", "description": "Denormalized restaurant name or blurred neighborhood." },
+        "userId": { "type": "string", "description": "Author Firebase Auth UID." },
+        "authorDisplayName": { "type": "string", "description": "Resolved display name, avatar handle, or Anonymous Foodie." },
+        "authorAvatarRef": { "type": "string", "description": "Author avatar photo or mascot reference." },
+        "authorMode": { "type": "string", "enum": ["REAL", "AVATAR", "ANONYMOUS"], "description": "Author identity mode." },
+        "verdict": { "type": "string", "enum": ["CRACK", "MID", "WACK"], "description": "Synced or overridden verdict stamp." },
+        "manualOverride": { "type": "boolean", "description": "Whether the verdict was manually overridden." },
+        "compositeScore": { "type": "number", "description": "Weighted composite score 1.0-10.0." },
+        "granularScores": { "type": "object", "description": "taste, freshness, doneness, presentation (1.0-10.0)." },
+        "flavorRadar": { "type": "object", "description": "umami, heat, acid, sweet, crunch (1.0-10.0)." },
+        "notes": { "type": "string", "description": "Tasting notes." },
+        "spatialPins": { "type": "array", "description": "Up to 10 spatial tasting pin callouts on the dish photo." },
+        "photoUrls": { "type": "array", "description": "Up to 8 dish photo URIs or references." },
+        "scanFrameUrls": { "type": "array", "description": "Up to 12 guided 3D plate scan frame URIs." },
+        "trendingTags": { "type": "array", "description": "Up to 10 viral tags." },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "TASTE_TWINS", "PRIVATE"], "description": "Per-review privacy visibility." },
+        "locationMode": { "type": "string", "enum": ["EXACT_VENUE", "NEIGHBORHOOD", "HIDDEN"], "description": "Per-post location privacy mode." },
+        "cosignCount": { "type": "integer", "description": "Co-Sign Crack reaction count." },
+        "callWackCount": { "type": "integer", "description": "Call Wack reaction count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "dishId",
+        "dishName",
+        "restaurantName",
+        "userId",
+        "authorDisplayName",
+        "authorAvatarRef",
+        "authorMode",
+        "verdict",
+        "manualOverride",
+        "compositeScore",
+        "granularScores",
+        "flavorRadar",
+        "notes",
+        "spatialPins",
+        "photoUrls",
+        "scanFrameUrls",
+        "trendingTags",
+        "visibility",
+        "locationMode",
+        "cosignCount",
+        "callWackCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReviewReaction": {
+      "title": "ReviewReaction",
+      "description": "Per-user Co-Sign Crack or Call Wack reaction on a dish review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of reacting user." },
+        "reviewId": { "type": "string", "description": "ID of target dish review." },
+        "reaction": { "type": "string", "enum": ["COSIGN_CRACK", "CALL_WACK"], "description": "Reaction type." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "reviewId", "reaction", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, Flavor DNA radar, and Profile Studio settings owned by userId."
+    },
+    "/viralDishes/{dishId}": {
+      "schema": { "$ref": "#/entities/ViralDish" },
+      "description": "Public community viral dish aggregates scoped by feedScope == PUBLIC."
+    },
+    "/dishReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/DishReview" },
+      "description": "Structured dish reviews supporting Public Feed, Taste Twins, and Private Food Journal visibility."
+    },
+    "/dishReviews/{reviewId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/ReviewReaction" },
+      "description": "User-scoped Co-Sign Crack and Call Wack reactions for a review."
+    }
+  }
+}

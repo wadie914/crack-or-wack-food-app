@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Crack or Wack</string>
+    <string name="tagline">Is it Crack or Wack?</string>
+    <string name="verdict_crack">CRACK</string>
+    <string name="verdict_mid">MID</string>
+    <string name="verdict_wack">WACK</string>
+    <string name="nav_feed">Feed</string>
+    <string name="nav_scan">Rate</string>
+    <string name="nav_venues">Venues</string>
+    <string name="nav_profile">Studio</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="browse_guest_preview">Browse Local Preview</string>
+    <string name="auth_subtitle">Rate individual dishes from Pure Crack to Wack. Sync Taste Twins, 3D plate scans, and AI flavor consensus.</string>
+    <string name="granular_review_title">Granular Review</string>
+    <string name="axis_presentation">Presentation</string>
+    <string name="axis_taste">Taste</string>
+    <string name="axis_freshness">Freshness</string>
+    <string name="axis_doneness">Doneness</string>
+    <string name="flavor_dna_title">5-Axis Flavor DNA</string>
+    <string name="share_verdict_card">Share Verdict Card</string>
+    <string name="share_instagram_story">Instagram Story</string>
+    <string name="profile_studio_title">Profile Studio</string>
+    <string name="cosign_crack">Co-Sign Crack</string>
+    <string name="call_wack">Call Wack</string>
+    <string name="ai_consensus_title">Gemini Consensus</string>
+    <string name="guided_3d_scan">Guided 3D Plate Scan</string>
+    <string name="spatial_pins_hint">Tap anywhere on the dish to drop a Crack or Wack bite pin</string>
+</resources>
