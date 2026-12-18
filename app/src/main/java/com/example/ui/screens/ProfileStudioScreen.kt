@@ -27,10 +27,12 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +92,8 @@ fun ProfileStudioScreen(
     feedbackMessage: String?,
     exportedJson: String?,
     isGuestPreview: Boolean,
+    isAdmin: Boolean = false,
+    adminBadges: List<String> = emptyList(),
     onSaveProfile: (String, String, AuthorMode, String, String, String) -> Unit,
     onGenerateMascot: (String) -> Unit,
     onOpenCalibration: () -> Unit,
@@ -98,6 +102,7 @@ fun ProfileStudioScreen(
     onDeleteAccountData: () -> Unit,
     onSignOut: () -> Unit,
     onRequestSignIn: () -> Unit,
+    onBrowseCommunityProfiles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -144,6 +149,19 @@ fun ProfileStudioScreen(
                 Spacer(modifier = Modifier.size(8.dp))
                 Text("Sign in with Google")
             }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onBrowseCommunityProfiles,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("profile_guest_browse_foodies_button")
+            ) {
+                Icon(Icons.Default.Groups, contentDescription = null, tint = CrackTealGlow)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Browse Other Foodie Profiles", color = RicePaper)
+            }
         }
         return
     }
@@ -182,11 +200,19 @@ fun ProfileStudioScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Profile Studio",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = RicePaper
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Profile Studio",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = RicePaper
+                            )
+                            if (isAdmin) {
+                                AdminRolePill(modifier = Modifier.testTag("studio_admin_pill"))
+                            }
+                        }
                         TextButton(
                             onClick = onSignOut,
                             modifier = Modifier.testTag("sign_out_button")
@@ -195,6 +221,22 @@ fun ProfileStudioScreen(
                             Spacer(modifier = Modifier.size(4.dp))
                             Text("Sign Out", color = SesameMist)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onBrowseCommunityProfiles,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("studio_browse_foodies_button")
+                    ) {
+                        Icon(Icons.Default.Groups, contentDescription = null, tint = if (isAdmin) ElectricYuzu else CrackTealGlow, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = if (isAdmin) "Admin: Browse Users & Award Badges" else "Explore Other Users' Profiles & Taste Twins",
+                            color = RicePaper
+                        )
                     }
 
                     // Dual Mode Switcher: Verified Real Identity vs Custom Avatar Persona
@@ -435,6 +477,40 @@ fun ProfileStudioScreen(
                             .testTag("save_profile_button")
                     ) {
                         Text("Save Profile Studio")
+                    }
+                }
+            }
+        }
+
+        // Admin-Awarded Official Honors (if any)
+        if (adminBadges.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = SmokedSlate),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, ElectricYuzu.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = ElectricYuzu, modifier = Modifier.size(20.dp))
+                            Text("Admin-Awarded Honors", style = MaterialTheme.typography.titleMedium, color = RicePaper)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            adminBadges.forEach { badge ->
+                                AdminHonorBadgePill(badge = badge)
+                            }
+                        }
                     }
                 }
             }

@@ -191,6 +191,42 @@ data class UserProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class PublicFoodieProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val publicScope: String = "PUBLIC",
+    val displayName: String = "Night-Market Taster",
+    val avatarHandle: String = "@yuzu_critic",
+    val activeMode: String = "REAL",
+    val bio: String = "",
+    val homeCity: String = "",
+    val favoriteCuisines: List<String> = emptyList(),
+    val realPhotoUrl: String = "",
+    val mascotAvatarPath: String = "",
+    val unlockedBadges: List<String> = listOf("Night-Market Initiate"),
+    val isAdmin: Boolean = false,
+    val adminBadges: List<String> = emptyList(),
+    val flavorDna: Map<String, Double> = FlavorDna().toFirestoreMap(),
+    val reviewCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun flavorDnaModel(): FlavorDna = FlavorDna.fromMap(flavorDna)
+    fun resolvedAuthorMode(): AuthorMode = AuthorMode.fromRaw(activeMode)
+    fun publicTitle(): String = if (resolvedAuthorMode() == AuthorMode.AVATAR) {
+        avatarHandle.ifBlank { displayName }
+    } else {
+        displayName.ifBlank { avatarHandle }
+    }
+    fun publicSubtitle(): String = if (resolvedAuthorMode() == AuthorMode.AVATAR) {
+        "Mascot Persona · ${homeCity.ifBlank { "Night-Market Explorer" }}"
+    } else {
+        "${avatarHandle.ifBlank { "Verified Foodie" }} · ${homeCity.ifBlank { "Night-Market Explorer" }}"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class ViralDish(
     @DocumentId val id: String = "",
     val createdBy: String = "",
@@ -269,7 +305,8 @@ data class VenuePlace(
     val mapsUrl: String = "",
     val latitude: Double = 34.0522,
     val longitude: Double = -118.2437,
-    val distanceMeters: Int? = null
+    val distanceMeters: Int? = null,
+    val photoUrls: List<String> = emptyList()
 )
 
 data class VenueAggregate(
@@ -284,8 +321,17 @@ data class VenueAggregate(
     val averageCompositeScore: Double,
     val totalReviews: Long,
     val averageFlavorDna: FlavorDna,
-    val dishes: List<ViralDish>
-)
+    val dishes: List<ViralDish>,
+    val latitude: Double = dishes.firstOrNull()?.latitude ?: 34.0522,
+    val longitude: Double = dishes.firstOrNull()?.longitude ?: -118.2437,
+    val profilePhotoUrls: List<String> = emptyList()
+) {
+    fun previewPhotos(limit: Int = 4): List<String> =
+        (profilePhotoUrls + dishes.map { it.coverPhotoRef })
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(limit)
+}
 
 data class AiDishRecognitionResult(
     val dishName: String,
@@ -336,3 +382,50 @@ fun computeUnlockedBadges(reviewCount: Long, has3dScan: Boolean, hasPins: Boolea
 }
 
 fun absDelta(a: Double, b: Double): Double = abs(a - b)
+
+object AdminBadgeCatalog {
+    const val ADMIN_EMAIL = "wadie914@gmail.com"
+
+    fun isAdminEmail(email: String?): Boolean =
+        email?.trim()?.equals(ADMIN_EMAIL, ignoreCase = true) == true
+
+    data class PresetBadge(
+        val title: String,
+        val description: String,
+        val styleKey: String
+    )
+
+    val OFFICIAL_BADGES = listOf(
+        PresetBadge(
+            title = "Badge of Honor",
+            description = "Elite taste authority recognized by Admin",
+            styleKey = "HONOR"
+        ),
+        PresetBadge(
+            title = "Fat Minded",
+            description = "Unapologetic appetite & elite late-night cravings",
+            styleKey = "FAT_MINDED"
+        ),
+        PresetBadge(
+            title = "Dangerous to Restaurants",
+            description = "Kitchens fear this critic's brutally honest verdicts",
+            styleKey = "DANGEROUS"
+        ),
+        PresetBadge(
+            title = "Certified Taste Legend",
+            description = "Consistently drops top-tier Crack discoveries",
+            styleKey = "HONOR"
+        ),
+        PresetBadge(
+            title = "Wack Detector",
+            description = "Exposes overhyped plates before anyone else",
+            styleKey = "DANGEROUS"
+        ),
+        PresetBadge(
+            title = "VIP Night-Market Critic",
+            description = "Inner-circle Crack or Wack taste inspector",
+            styleKey = "FAT_MINDED"
+        )
+    )
+}
+

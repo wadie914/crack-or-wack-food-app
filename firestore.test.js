@@ -43,6 +43,26 @@ function validUserProfile(uid, ts) {
   };
 }
 
+function validPublicProfile(uid, ts) {
+  return {
+    userId: uid,
+    publicScope: "PUBLIC",
+    displayName: "Chef Alice",
+    avatarHandle: "@yuzu_slayer",
+    activeMode: "REAL",
+    bio: "Chasing crispy edges and umami bombs.",
+    homeCity: "Los Angeles",
+    favoriteCuisines: ["Japanese", "Korean"],
+    realPhotoUrl: "",
+    mascotAvatarPath: "",
+    unlockedBadges: ["First Bite"],
+    flavorDna: validFlavorMap(),
+    reviewCount: 2,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
 function validViralDish(uid, ts) {
   return {
     createdBy: uid,
@@ -291,3 +311,140 @@ test("DishReviews enforces parent dish existence, privacy visibility isolation, 
     })
   );
 });
+
+test("PublicProfiles allows filtered discovery by signed-in users while restricting writes to owner", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  // Alice publishes her own public profile
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, ts))
+  );
+
+  // Bob can view Alice's public profile and list PUBLIC profiles
+  await assertSucceeds(bobDb.collection("publicProfiles").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("publicProfiles").where("publicScope", "==", "PUBLIC").get());
+
+  // Unauthenticated access and unfiltered scraping fail
+  await assertFails(unauthDb.collection("publicProfiles").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("publicProfiles").get());
+
+  // Bob cannot edit or delete Alice's public profile or forge Alice's UID
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).update({
+      bio: "Hijacked bio",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("publicProfiles").doc(ALICE_UID).delete());
+
+  // Alice can update her own public profile
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      homeCity: "Tokyo",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Follows allows directional follow/unfollow, mutual friend queries, and blocks spoofing or self-follow", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  // Alice follows Bob
+  const aliceFollowsBobId = `${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(aliceFollowsBobId).set({
+      followerId: ALICE_UID,
+      targetUserId: BOB_UID,
+      createdAt: ts,
+    })
+  );
+
+  // Self-follow is rejected
+  await assertFails(
+    aliceDb.collection("follows").doc(`${ALICE_UID}_${ALICE_UID}`).set({
+      followerId: ALICE_UID,
+      targetUserId: ALICE_UID,
+      createdAt: ts,
+    })
+  );
+
+  // Bob cannot forge a follow as Alice or delete Alice's follow
+  await assertFails(
+    bobDb.collection("follows").doc(`${ALICE_UID}_charlie`).set({
+      followerId: ALICE_UID,
+      targetUserId: "charlie",
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("follows").doc(aliceFollowsBobId).delete());
+
+  // Both Alice (following) and Bob (followers) can query their own edges; unfiltered scraping fails
+  await assertSucceeds(aliceDb.collection("follows").where("followerId", "==", ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("follows").where("targetUserId", "==", BOB_UID).get());
+  await assertFails(bobDb.collection("follows").get());
+
+  // Alice can unfollow Bob
+  await assertSucceeds(aliceDb.collection("follows").doc(aliceFollowsBobId).delete());
+});
+
+test("Verified Admin can award custom badges on any profile while non-admins cannot escalate privileges", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid_01", {
+    email: "wadie914@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  // Alice creates her normal public profile
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(validPublicProfile(ALICE_UID, ts))
+  );
+
+  // Alice cannot self-escalate to admin or self-grant adminBadges
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isAdmin: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      adminBadges: ["Badge of Honor"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob (non-admin) cannot award admin badges to Alice
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).update({
+      adminBadges: ["Fat Minded"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Verified Admin CAN award official badges to Alice's profile
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ALICE_UID).update({
+      adminBadges: ["Badge of Honor", "Fat Minded", "Dangerous to Restaurants"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin can mark their own profile isAdmin: true
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc("admin_uid_01").set({
+      ...validPublicProfile("admin_uid_01", ts),
+      isAdmin: true,
+      adminBadges: ["Badge of Honor"],
+    })
+  );
+});
+
+
+

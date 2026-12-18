@@ -24,12 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.DishMediaResolver
+import com.example.data.model.DishReview
 import com.example.data.model.FlavorDna
 import com.example.data.model.ViralDish
 import com.example.data.model.formatScore
@@ -77,6 +81,8 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeFeedScreen(
     dishes: List<ViralDish>,
+    followingReviews: List<DishReview> = emptyList(),
+    followerIds: Set<String> = emptySet(),
     selectedTab: FeedTab,
     selectedTag: String?,
     viewerFlavorDna: FlavorDna,
@@ -84,7 +90,10 @@ fun HomeFeedScreen(
     onSelectTab: (FeedTab) -> Unit,
     onToggleTag: (String) -> Unit,
     onOpenDish: (ViralDish) -> Unit,
+    onOpenDishById: (String) -> Unit = {},
+    onOpenReviewAuthor: (DishReview) -> Unit = {},
     onOpenVenuePin: (ViralDish) -> Unit,
+    onOpenCommunityProfiles: () -> Unit,
     onRequestSignIn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -97,8 +106,7 @@ fun HomeFeedScreen(
     ) {
         item {
             FeedBrandHeader(
-                isGuestPreview = isGuestPreview,
-                onRequestSignIn = onRequestSignIn
+                onOpenCommunityProfiles = onOpenCommunityProfiles
             )
         }
 
@@ -197,7 +205,67 @@ fun HomeFeedScreen(
             }
         }
 
-        if (dishes.isEmpty()) {
+        if (selectedTab == FeedTab.FOLLOWING) {
+            if (followingReviews.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = SmokedSlate),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = CrackTealGlow,
+                                modifier = Modifier.size(42.dp)
+                            )
+                            Text(
+                                text = "Follow Friends to See Their Restaurant Verdicts",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = RicePaper
+                            )
+                            Text(
+                                text = "Whenever friends or foodies you follow rate a restaurant or dish, their Crack or Wack verdict pops up right here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SesameMist
+                            )
+                            Button(
+                                onClick = onOpenCommunityProfiles,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricYuzu,
+                                    contentColor = CharredUbeDeep
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("following_find_friends_button")
+                            ) {
+                                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Browse Foodies & Add Friends")
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(followingReviews, key = { it.id }) { rev ->
+                    FollowingActivityCard(
+                        review = rev,
+                        isMutualFriend = rev.userId in followerIds,
+                        tasteTwinMatchPct = viewerFlavorDna.tasteTwinMatchPercent(rev.flavorModel()),
+                        onOpenAuthor = { onOpenReviewAuthor(rev) },
+                        onOpenDish = { onOpenDishById(rev.dishId) }
+                    )
+                }
+            }
+        } else if (dishes.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -246,9 +314,105 @@ fun HomeFeedScreen(
 }
 
 @Composable
+private fun FollowingActivityCard(
+    review: DishReview,
+    isMutualFriend: Boolean,
+    tasteTwinMatchPct: Int,
+    onOpenAuthor: () -> Unit,
+    onOpenDish: () -> Unit
+) {
+    val accent = scoreAccentColor(review.compositeScore)
+    val onAccent = scoreOnAccentColor(review.compositeScore)
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = SmokedSlate),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenDish)
+            .border(1.dp, CrackTealGlow.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+            .testTag("following_activity_card_${review.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenAuthor)
+                        .padding(vertical = 2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = review.authorDisplayName.ifBlank { "Friend" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ElectricYuzu
+                        )
+                        if (isMutualFriend) {
+                            Surface(color = CrackTealGlow.copy(alpha = 0.2f), shape = RoundedCornerShape(50)) {
+                                Text(
+                                    text = "FRIEND",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrackTealGlow,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Rated at ${review.restaurantName} · $tasteTwinMatchPct% Twin",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SesameMist,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(color = accent, shape = RoundedCornerShape(50)) {
+                    Text(
+                        text = "${review.verdict} ${formatScore(review.compositeScore)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = onAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = review.dishName,
+                style = MaterialTheme.typography.titleLarge,
+                color = RicePaper
+            )
+
+            if (review.notes.isNotBlank()) {
+                Text(
+                    text = review.notes,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RicePaper,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            GranularMicroBars(scores = review.granularModel())
+        }
+    }
+}
+
+@Composable
 private fun FeedBrandHeader(
-    isGuestPreview: Boolean,
-    onRequestSignIn: () -> Unit
+    onOpenCommunityProfiles: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -256,6 +420,7 @@ private fun FeedBrandHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -272,39 +437,46 @@ private fun FeedBrandHeader(
                 Text(
                     text = "CRACK OR WACK",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = RicePaper
+                    color = RicePaper,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Is it Crack or Wack? · Dish-level verdicts",
+                    text = "Dish-level verdicts · Taste Twins",
                     style = MaterialTheme.typography.bodySmall,
-                    color = SesameMist
+                    color = SesameMist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        if (!isGuestPreview) {
-            Surface(
-                color = SmokedSlate,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.border(1.dp, CrackTealGlow.copy(alpha = 0.4f), RoundedCornerShape(50))
+        Surface(
+            color = SmokedSlate,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onOpenCommunityProfiles)
+                .border(1.dp, CrackTealGlow.copy(alpha = 0.55f), RoundedCornerShape(50))
+                .testTag("open_community_profiles_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = ElectricYuzu,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "LIVE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ElectricYuzu
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.Groups,
+                    contentDescription = "Browse community foodies",
+                    tint = ElectricYuzu,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Foodies",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RicePaper
+                )
             }
         }
     }

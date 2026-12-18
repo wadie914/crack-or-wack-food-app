@@ -41,6 +41,45 @@
         "updatedAt"
       ]
     },
+    "PublicFoodieProfile": {
+      "title": "PublicFoodieProfile",
+      "description": "Publicly discoverable non-PII foodie profile enabling other authenticated users to view Flavor DNA, Taste Twin match, badges, and public verdicts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "publicScope": { "type": "string", "enum": ["PUBLIC"], "description": "Rule-enforced public directory scope." },
+        "displayName": { "type": "string", "description": "Real identity display name." },
+        "avatarHandle": { "type": "string", "description": "Custom persona handle." },
+        "activeMode": { "type": "string", "enum": ["REAL", "AVATAR"], "description": "Active public display mode." },
+        "bio": { "type": "string", "description": "Public foodie bio." },
+        "homeCity": { "type": "string", "description": "Home city." },
+        "favoriteCuisines": { "type": "array", "description": "Up to 10 favorite cuisine labels." },
+        "realPhotoUrl": { "type": "string", "description": "Public profile photo URL." },
+        "mascotAvatarPath": { "type": "string", "description": "Mascot avatar reference." },
+        "unlockedBadges": { "type": "array", "description": "Up to 20 unlocked foodie badges." },
+        "flavorDna": { "type": "object", "description": "5-axis Flavor DNA scores: umami, heat, acid, sweet, crunch." },
+        "reviewCount": { "type": "integer", "description": "Total public/logged verdict count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "userId",
+        "publicScope",
+        "displayName",
+        "avatarHandle",
+        "activeMode",
+        "bio",
+        "homeCity",
+        "favoriteCuisines",
+        "realPhotoUrl",
+        "mascotAvatarPath",
+        "unlockedBadges",
+        "flavorDna",
+        "reviewCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "ViralDish": {
       "title": "ViralDish",
       "description": "Community-aggregated individual dish record tied to a venue with Crack vs Wack ratio, 4-axis averages, 5-axis flavor averages, and Gemini consensus.",
@@ -165,12 +204,27 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "reviewId", "reaction", "createdAt", "updatedAt"]
+    },
+    "FollowRelation": {
+      "title": "FollowRelation",
+      "description": "Directional follower/friend edge between followerId and targetUserId powering Mutual Friends and the Following restaurant activity feed.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "description": "Firebase Auth UID of the follower." },
+        "targetUserId": { "type": "string", "description": "Firebase Auth UID of the followed foodie." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["followerId", "targetUserId", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profile, Flavor DNA radar, and Profile Studio settings owned by userId."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicFoodieProfile" },
+      "description": "Public non-PII foodie profiles scoped by publicScope == PUBLIC so users can discover Taste Twins and view other users' profiles."
     },
     "/viralDishes/{dishId}": {
       "schema": { "$ref": "#/entities/ViralDish" },
@@ -183,6 +237,10 @@
     "/dishReviews/{reviewId}/reactions/{userId}": {
       "schema": { "$ref": "#/entities/ReviewReaction" },
       "description": "User-scoped Co-Sign Crack and Call Wack reactions for a review."
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/FollowRelation" },
+      "description": "Follower and mutual friend relationships scoped to followerId/targetUserId for Following feed updates."
     }
   }
 }

@@ -22,6 +22,7 @@ import com.example.data.model.ViralDish
 import com.example.data.places.GooglePlacesService
 import com.example.data.repository.CrackOrWackRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +45,8 @@ data class ReviewDraftState(
     val placesNotice: String? = null,
     val photoRefs: List<String> = listOf("drawable:scallops"),
     val scanFrameRefs: List<String> = emptyList(),
+    val restaurantProfilePhotos: List<String> = emptyList(),
+    val isLoadingVenuePhotos: Boolean = false,
     val granularScores: GranularScores = GranularScores(
         taste = 5.0,
         freshness = 5.0,
@@ -70,6 +73,24 @@ data class ReviewDraftState(
 
     val effectiveVerdict: VerdictType
         get() = manualVerdictOverride ?: VerdictType.fromCompositeScore(compositeScore)
+
+    val hasMotionLoop: Boolean
+        get() = scanFrameRefs.size > 1
+
+    val attachedPhotos: List<String>
+        get() = photoRefs
+            .filterNot { it.startsWith("drawable:") }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+    val activePreviewRefs: List<String>
+        get() {
+            if (scanFrameRefs.size > 1) return scanFrameRefs
+            val userAttached = attachedPhotos
+            if (userAttached.isNotEmpty()) return userAttached
+            if (restaurantProfilePhotos.isNotEmpty()) return restaurantProfilePhotos.take(2)
+            return photoRefs.ifEmpty { listOf("drawable:scallops") }
+        }
 }
 
 class ReviewSheetViewModel(
@@ -81,29 +102,34 @@ class ReviewSheetViewModel(
     private val _draft = MutableStateFlow(ReviewDraftState())
     val draft: StateFlow<ReviewDraftState> = _draft.asStateFlow()
 
+    private var venuePhotoJob: Job? = null
+
     fun prefillForExistingDish(dish: ViralDish) {
+        val venue = VenuePlace(
+            placeId = dish.placeId,
+            name = dish.restaurantName,
+            address = dish.address,
+            neighborhood = dish.neighborhood,
+            cuisineTag = dish.cuisineTag,
+            mapsUrl = dish.mapsUrl,
+            latitude = dish.latitude,
+            longitude = dish.longitude
+        )
         _draft.value = ReviewDraftState(
             targetDish = dish,
             dishName = dish.dishName,
             cuisineTag = dish.cuisineTag,
-            venue = VenuePlace(
-                placeId = dish.placeId,
-                name = dish.restaurantName,
-                address = dish.address,
-                neighborhood = dish.neighborhood,
-                cuisineTag = dish.cuisineTag,
-                mapsUrl = dish.mapsUrl,
-                latitude = dish.latitude,
-                longitude = dish.longitude
-            ),
+            venue = venue,
             photoRefs = listOf(dish.coverPhotoRef),
             granularScores = GranularScores(taste = 8.5, freshness = 8.0, doneness = 8.5, presentation = 8.0),
             flavorDna = dish.flavorModel(),
             selectedTags = dish.primaryTags.take(3).toSet()
         )
+        loadProfilePhotosForVenue(venue)
     }
 
     fun resetForNewDish() {
+        venuePhotoJob?.cancel()
         _draft.value = ReviewDraftState()
     }
 
@@ -152,39 +178,143 @@ class ReviewSheetViewModel(
             state.copy(
                 venue = venue,
                 cuisineTag = venue.cuisineTag.ifBlank { state.cuisineTag },
-                placesNotice = null
+                placesNotice = null,
+                restaurantProfilePhotos = venue.photoUrls.take(2)
             )
         }
+        loadProfilePhotosForVenue(venue)
     }
 
     fun updateManualVenue(name: String, address: String, neighborhood: String) {
         _draft.update { state ->
             val mapsUrl = GooglePlacesService.buildMapsDeepLink(name, address, state.venue.placeId)
+            val changedName = !state.venue.name.equals(name.take(100), ignoreCase = true)
             state.copy(
                 venue = state.venue.copy(
                     name = name.take(100),
                     address = address.take(200),
                     neighborhood = neighborhood.take(100),
                     mapsUrl = mapsUrl
-                )
+                ),
+                restaurantProfilePhotos = if (changedName) emptyList() else state.restaurantProfilePhotos,
+                submitError = null
             )
         }
     }
 
+    fun fetchProfilePhotosForCurrentVenue() {
+        loadProfilePhotosForVenue(_draft.value.venue)
+    }
+
+    private fun loadProfilePhotosForVenue(venue: VenuePlace) {
+        venuePhotoJob?.cancel()
+        if (venue.name.isBlank() && venue.placeId.isBlank()) {
+            _draft.update { it.copy(restaurantProfilePhotos = emptyList(), isLoadingVenuePhotos = false) }
+            return
+        }
+        if (venue.photoUrls.size >= 2) {
+            _draft.update {
+                it.copy(
+                    restaurantProfilePhotos = venue.photoUrls.take(2),
+                    isLoadingVenuePhotos = false
+                )
+            }
+            return
+        }
+        venuePhotoJob = viewModelScope.launch {
+            _draft.update {
+                it.copy(
+                    restaurantProfilePhotos = venue.photoUrls.take(2),
+                    isLoadingVenuePhotos = true
+                )
+            }
+            val fetched = placesService.fetchRestaurantProfilePhotos(
+                placeId = venue.placeId,
+                restaurantName = venue.name,
+                address = venue.address,
+                latitude = venue.latitude,
+                longitude = venue.longitude,
+                maxPhotos = 2
+            )
+            val merged = (venue.photoUrls + fetched).filter { it.isNotBlank() }.distinct().take(2)
+            _draft.update { state ->
+                state.copy(
+                    restaurantProfilePhotos = merged,
+                    isLoadingVenuePhotos = false
+                )
+            }
+        }
+    }
+
     fun addPhotoPath(path: String) {
+        if (path.isBlank()) return
         _draft.update { state ->
             val existing = state.photoRefs.filterNot { it.startsWith("drawable:") }
             state.copy(photoRefs = (listOf(path) + existing).distinct().take(8))
         }
     }
 
-    fun set3dScanFrames(frames: List<String>) {
-        if (frames.isEmpty()) return
+    fun addPhotoPaths(paths: List<String>) {
+        val clean = paths.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
         _draft.update { state ->
+            val existing = state.photoRefs.filterNot { it.startsWith("drawable:") }
+            state.copy(photoRefs = (clean + existing).distinct().take(8))
+        }
+    }
+
+    fun removePhotoPath(path: String) {
+        _draft.update { state ->
+            val nextPhotos = state.photoRefs.filterNot { it == path }
+            val nextScans = state.scanFrameRefs.filterNot { it == path }
             state.copy(
-                scanFrameRefs = frames.take(12),
-                photoRefs = (frames + state.photoRefs.filterNot { it.startsWith("drawable:") }).distinct().take(8)
+                photoRefs = nextPhotos.ifEmpty { listOf("drawable:scallops") },
+                scanFrameRefs = nextScans
             )
+        }
+    }
+
+    fun clearMotionScan() {
+        _draft.update { it.copy(scanFrameRefs = emptyList()) }
+    }
+
+    fun setPrimaryPhoto(path: String) {
+        if (path.isBlank()) return
+        _draft.update { state ->
+            val rest = state.photoRefs.filterNot { it == path || it.startsWith("drawable:") }
+            state.copy(photoRefs = (listOf(path) + rest).distinct().take(8))
+        }
+    }
+
+    fun toggleRestaurantProfilePhoto(photoUrl: String) {
+        if (photoUrl.isBlank()) return
+        _draft.update { state ->
+            val existing = state.photoRefs.filterNot { it.startsWith("drawable:") }
+            val updated = if (photoUrl in existing) {
+                existing.filterNot { it == photoUrl }
+            } else {
+                (listOf(photoUrl) + existing).distinct().take(8)
+            }
+            state.copy(photoRefs = updated.ifEmpty { listOf("drawable:scallops") })
+        }
+    }
+
+    fun set3dScanFrames(frames: List<String>, isMotionLoop: Boolean = true) {
+        val clean = frames.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        _draft.update { state ->
+            val existingStill = state.photoRefs.filterNot { it.startsWith("drawable:") }
+            if (isMotionLoop && clean.size > 1) {
+                val updatedStill = if (existingStill.isEmpty()) listOf(clean.first()) else existingStill
+                state.copy(
+                    scanFrameRefs = clean.take(12),
+                    photoRefs = updatedStill.distinct().take(8)
+                )
+            } else {
+                state.copy(
+                    photoRefs = (clean + existingStill).distinct().take(8)
+                )
+            }
         }
     }
 
@@ -218,8 +348,9 @@ class ReviewSheetViewModel(
             val neighborhood = placesService.reverseGeocodeNeighborhood(location.latitude, location.longitude)
             val nearbyResult = placesService.searchNearbyRestaurants(location.latitude, location.longitude)
             nearbyResult.onSuccess { places ->
+                val autoSelected = places.firstOrNull()
                 _draft.update { state ->
-                    val autoSelected = places.firstOrNull() ?: state.venue.copy(
+                    val nextVenue = autoSelected ?: state.venue.copy(
                         neighborhood = neighborhood,
                         latitude = location.latitude,
                         longitude = location.longitude
@@ -227,9 +358,13 @@ class ReviewSheetViewModel(
                     state.copy(
                         isSearchingPlaces = false,
                         nearbyVenues = places,
-                        venue = autoSelected,
-                        placesNotice = if (places.isEmpty()) "No nearby venues found via Places API; neighborhood set to $neighborhood." else null
+                        venue = nextVenue,
+                        restaurantProfilePhotos = nextVenue.photoUrls.take(2),
+                        placesNotice = if (places.isEmpty()) "No nearby venues found; neighborhood set to $neighborhood." else null
                     )
+                }
+                if (autoSelected != null) {
+                    loadProfilePhotosForVenue(autoSelected)
                 }
             }.onFailure { err ->
                 _draft.update { state ->
@@ -257,7 +392,7 @@ class ReviewSheetViewModel(
                     it.copy(
                         isSearchingPlaces = false,
                         nearbyVenues = places,
-                        placesNotice = if (places.isEmpty()) "No Google Places matches for \"$query\"." else null
+                        placesNotice = if (places.isEmpty()) "No matches found for \"$query\"." else null
                     )
                 }
             }.onFailure { err ->
@@ -300,13 +435,19 @@ class ReviewSheetViewModel(
 
     fun submitReview(userProfile: UserProfile?) {
         val state = _draft.value
-        val cleanName = state.dishName.trim()
+        val typedDish = state.dishName.trim()
+        val typedVenue = state.venue.name.trim()
+        val cleanName = when {
+            typedDish.isNotBlank() -> typedDish
+            typedVenue.isNotBlank() -> "$typedVenue — Restaurant Rating"
+            else -> ""
+        }
         if (cleanName.isBlank()) {
-            _draft.update { it.copy(submitError = "Enter a dish name before dropping your verdict.") }
+            _draft.update { it.copy(submitError = "Enter a dish name or restaurant name before dropping your verdict.") }
             return
         }
         val effectiveVenueName = when (state.locationMode) {
-            LocationPrivacyMode.EXACT_VENUE -> state.venue.name.trim().ifBlank { "Local Night-Market Kitchen" }
+            LocationPrivacyMode.EXACT_VENUE -> typedVenue.ifBlank { "Local Night-Market Kitchen" }
             LocationPrivacyMode.NEIGHBORHOOD -> state.venue.neighborhood.trim().ifBlank { "Local Neighborhood" }
             LocationPrivacyMode.HIDDEN -> "Home-Cooked / Private Kitchen"
         }
@@ -321,6 +462,8 @@ class ReviewSheetViewModel(
             userProfile?.resolvedAuthorMode() == AuthorMode.AVATAR -> AuthorMode.AVATAR
             else -> AuthorMode.REAL
         }
+        val resolvedPhotos = state.activePreviewRefs.take(8)
+        val coverRef = resolvedPhotos.firstOrNull() ?: "drawable:scallops"
 
         viewModelScope.launch {
             _draft.update { it.copy(isSubmitting = true, submitError = null) }
@@ -328,8 +471,8 @@ class ReviewSheetViewModel(
                 existingDish = state.targetDish,
                 dishName = cleanName,
                 venue = finalVenue,
-                coverPhotoRef = state.photoRefs.firstOrNull() ?: "drawable:scallops",
-                photoUrls = state.photoRefs,
+                coverPhotoRef = coverRef,
+                photoUrls = resolvedPhotos,
                 scanFrameUrls = state.scanFrameRefs,
                 granularScores = state.granularScores,
                 flavorDna = state.flavorDna,

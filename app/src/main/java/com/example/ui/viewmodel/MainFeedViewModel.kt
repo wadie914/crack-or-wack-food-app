@@ -9,8 +9,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.GeminiAiService
 import com.example.data.model.DishReview
 import com.example.data.model.FlavorDna
+import com.example.data.model.PublicFoodieProfile
 import com.example.data.model.UserProfile
 import com.example.data.model.VenueAggregate
+import com.example.data.model.VenuePlace
 import com.example.data.model.ViralDish
 import com.example.data.places.GooglePlacesService
 import com.example.data.repository.CrackOrWackRepository
@@ -29,8 +31,9 @@ import kotlinx.coroutines.launch
 
 enum class FeedTab(val label: String) {
     TRENDING("Trending"),
+    FOLLOWING("Following"),
     NEAR_ME("Near Me"),
-    TASTE_TWINS("Taste Twins")
+    TASTE_TWINS("Twins")
 }
 
 sealed interface DataUiState<out T> {
@@ -49,6 +52,7 @@ sealed interface ConsensusUiState {
 class MainFeedViewModel(
     private val repository: CrackOrWackRepository,
     private val aiService: GeminiAiService,
+    private val placesService: GooglePlacesService,
     private val currentUserId: String,
     private val initialDisplayName: String,
     private val initialPhotoUrl: String
@@ -62,6 +66,15 @@ class MainFeedViewModel(
 
     private val _userLatLng = MutableStateFlow<Pair<Double, Double>?>(null)
     val userLatLng: StateFlow<Pair<Double, Double>?> = _userLatLng.asStateFlow()
+
+    private val _nearbyMapPlaces = MutableStateFlow<List<VenuePlace>>(emptyList())
+    val nearbyMapPlaces: StateFlow<List<VenuePlace>> = _nearbyMapPlaces.asStateFlow()
+
+    private val _isLoadingMapPlaces = MutableStateFlow(false)
+    val isLoadingMapPlaces: StateFlow<Boolean> = _isLoadingMapPlaces.asStateFlow()
+
+    private val _mapStatusMessage = MutableStateFlow<String?>(null)
+    val mapStatusMessage: StateFlow<String?> = _mapStatusMessage.asStateFlow()
 
     private val _consensusState = MutableStateFlow<ConsensusUiState>(ConsensusUiState.Idle)
     val consensusState: StateFlow<ConsensusUiState> = _consensusState.asStateFlow()
@@ -114,6 +127,34 @@ class MainFeedViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
 
+    val publicProfilesState: StateFlow<DataUiState<List<PublicFoodieProfile>>> =
+        repository.observePublicProfiles()
+            .map<List<PublicFoodieProfile>, DataUiState<List<PublicFoodieProfile>>> { DataUiState.Success(it) }
+            .catch { error ->
+                val fsErr = unwrapFirestoreError(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(DataUiState.Error((fsErr ?: error).message ?: "Failed to load community profiles"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataUiState.Loading)
+
+    val followingIds: StateFlow<Set<String>> =
+        repository.observeFollowingIds(currentUserId)
+            .catch { error ->
+                val fsErr = unwrapFirestoreError(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptySet())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val followerIds: StateFlow<Set<String>> =
+        repository.observeFollowerIds(currentUserId)
+            .catch { error ->
+                val fsErr = unwrapFirestoreError(error)
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptySet())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     init {
         viewModelScope.launch {
             repository.ensureUserProfileExists(initialDisplayName, initialPhotoUrl)
@@ -133,6 +174,60 @@ class MainFeedViewModel(
         _userLatLng.value = lat to lng
     }
 
+    fun locateAndLoadNearbyRestaurants() {
+        viewModelScope.launch {
+            _isLoadingMapPlaces.value = true
+            _mapStatusMessage.value = null
+            val loc = placesService.fetchCurrentLocation()
+            val lat = loc?.latitude ?: _userLatLng.value?.first ?: 34.0522
+            val lng = loc?.longitude ?: _userLatLng.value?.second ?: -118.2437
+            _userLatLng.value = lat to lng
+            loadNearbyRestaurantsForCoords(lat, lng)
+        }
+    }
+
+    fun loadNearbyRestaurantsForCoords(lat: Double, lng: Double) {
+        viewModelScope.launch {
+            _isLoadingMapPlaces.value = true
+            _mapStatusMessage.value = null
+            val result = placesService.searchNearbyRestaurants(lat, lng)
+            result.onSuccess { places ->
+                _nearbyMapPlaces.value = places
+                _mapStatusMessage.value = if (places.isEmpty()) {
+                    "No restaurants found in this radius. Try panning or searching."
+                } else {
+                    "Found ${places.size} restaurants around you"
+                }
+            }.onFailure { err ->
+                _mapStatusMessage.value = err.localizedMessage
+                    ?: "Tap refresh to search restaurants around this map area."
+            }
+            _isLoadingMapPlaces.value = false
+        }
+    }
+
+    fun searchRestaurantsForMap(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _isLoadingMapPlaces.value = true
+            _mapStatusMessage.value = null
+            val coords = _userLatLng.value
+            val result = placesService.searchPlacesText(trimmed, coords?.first, coords?.second)
+            result.onSuccess { places ->
+                _nearbyMapPlaces.value = places
+                _mapStatusMessage.value = if (places.isEmpty()) {
+                    "No restaurants matched \"$trimmed\"."
+                } else {
+                    "Showing ${places.size} results for \"$trimmed\"."
+                }
+            }.onFailure { err ->
+                _mapStatusMessage.value = err.localizedMessage ?: "Place search unavailable."
+            }
+            _isLoadingMapPlaces.value = false
+        }
+    }
+
     fun clearStatusBanner() {
         _statusBanner.value = null
     }
@@ -144,6 +239,50 @@ class MainFeedViewModel(
                 _statusBanner.value = "Flavor DNA calibrated! Taste Twin matching unlocked."
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "Failed to save Flavor DNA."
+            }
+        }
+    }
+
+    fun toggleFollow(targetUserId: String, targetLabel: String) {
+        val currentlyFollowing = followingIds.value.contains(targetUserId)
+        viewModelScope.launch {
+            val res = repository.toggleFollow(targetUserId, currentlyFollowing)
+            res.onSuccess { nowFollowing ->
+                _statusBanner.value = if (nowFollowing) {
+                    "Following $targetLabel — their restaurant ratings now appear in Following!"
+                } else {
+                    "Unfollowed $targetLabel."
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Unable to update follow status."
+            }
+        }
+    }
+
+    fun toggleAdminBadge(
+        targetUserId: String,
+        targetLabel: String,
+        currentBadges: List<String>,
+        badgeTitle: String
+    ) {
+        val clean = badgeTitle.trim().take(40)
+        if (clean.isBlank()) return
+        val hasBadge = currentBadges.any { it.equals(clean, ignoreCase = true) }
+        val updated = if (hasBadge) {
+            currentBadges.filterNot { it.equals(clean, ignoreCase = true) }
+        } else {
+            (currentBadges + clean).distinct().take(20)
+        }
+        viewModelScope.launch {
+            val res = repository.updateUserAdminBadges(targetUserId, updated)
+            res.onSuccess {
+                _statusBanner.value = if (hasBadge) {
+                    "Removed \"$clean\" from $targetLabel."
+                } else {
+                    "Awarded \"$clean\" to $targetLabel!"
+                }
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Unable to update badges."
             }
         }
     }
@@ -209,7 +348,9 @@ class MainFeedViewModel(
                     averageCompositeScore = avgScore.coerceIn(1.0, 10.0),
                     totalReviews = totalReviews,
                     averageFlavorDna = avgFlavor,
-                    dishes = list.sortedByDescending { it.averageCompositeScore }
+                    dishes = list.sortedByDescending { it.averageCompositeScore },
+                    latitude = lead.latitude,
+                    longitude = lead.longitude
                 )
             }
             .sortedByDescending { it.averageCompositeScore }
@@ -230,6 +371,7 @@ class MainFeedViewModel(
 
         return when (tab) {
             FeedTab.TRENDING -> filtered.sortedByDescending { it.trendingVelocity }
+            FeedTab.FOLLOWING -> filtered.sortedByDescending { it.updatedAt?.seconds ?: 0L }
             FeedTab.TASTE_TWINS -> filtered.sortedByDescending { viewerDna.tasteTwinMatchPercent(it.flavorModel()) }
             FeedTab.NEAR_ME -> {
                 if (coords != null) {
@@ -254,6 +396,7 @@ class MainFeedViewModel(
         fun provideFactory(
             repository: CrackOrWackRepository,
             aiService: GeminiAiService,
+            placesService: GooglePlacesService,
             currentUserId: String,
             displayName: String,
             photoUrl: String
@@ -262,6 +405,7 @@ class MainFeedViewModel(
                 MainFeedViewModel(
                     repository = repository,
                     aiService = aiService,
+                    placesService = placesService,
                     currentUserId = currentUserId,
                     initialDisplayName = displayName,
                     initialPhotoUrl = photoUrl

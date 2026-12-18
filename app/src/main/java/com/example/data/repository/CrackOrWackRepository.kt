@@ -4,11 +4,13 @@ import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.AdminBadgeCatalog
 import com.example.data.model.AuthorMode
 import com.example.data.model.DishReview
 import com.example.data.model.FlavorDna
 import com.example.data.model.GranularScores
 import com.example.data.model.LocationPrivacyMode
+import com.example.data.model.PublicFoodieProfile
 import com.example.data.model.ReviewVisibility
 import com.example.data.model.SpatialPin
 import com.example.data.model.UserProfile
@@ -74,6 +76,141 @@ class CrackOrWackRepository(
                     throw error
                 }
         )
+    }
+
+    fun observePublicProfiles(): Flow<List<PublicFoodieProfile>> = flow {
+        val uid = requireUserId()
+        val path = "publicProfiles"
+        emitAll(
+            db.collection("publicProfiles")
+                .whereEqualTo("publicScope", "PUBLIC")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PublicFoodieProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.reviewCount }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeFollowingIds(userId: String): Flow<Set<String>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "follows"
+        emitAll(
+            db.collection("follows")
+                .whereEqualTo("followerId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { it.getString("targetUserId") }.toSet()
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeFollowerIds(userId: String): Flow<Set<String>> = flow {
+        require(userId.isNotBlank()) { "User ID must not be blank" }
+        val path = "follows"
+        emitAll(
+            db.collection("follows")
+                .whereEqualTo("targetUserId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { it.getString("followerId") }.toSet()
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun toggleFollow(targetUserId: String, currentlyFollowing: Boolean): Result<Boolean> {
+        var path = "follows"
+        return try {
+            val uid = requireUserId()
+            require(targetUserId.isNotBlank() && targetUserId != uid) { "Cannot follow yourself" }
+            val followId = "${uid}_${targetUserId}"
+            val ref = db.collection("follows").document(followId)
+            path = ref.path
+            if (currentlyFollowing) {
+                ref.delete().await()
+                Result.success(false)
+            } else {
+                ref.set(
+                    mapOf(
+                        "followerId" to uid,
+                        "targetUserId" to targetUserId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (currentlyFollowing) OperationType.DELETE else OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserAdminBadges(
+        targetUserId: String,
+        badges: List<String>
+    ): Result<List<String>> {
+        var path = "publicProfiles/$targetUserId"
+        return try {
+            requireUserId()
+            require(AdminBadgeCatalog.isAdminEmail(auth.currentUser?.email)) {
+                "Only verified Admin accounts can award or remove official badges."
+            }
+            require(targetUserId.isNotBlank()) { "Target user ID must not be blank" }
+            val sanitized = badges
+                .map { it.trim().take(40) }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(20)
+            val ref = db.collection("publicProfiles").document(targetUserId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "adminBadges" to sanitized,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(sanitized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 
     fun observeViralDishes(): Flow<List<ViralDish>> = flow {
@@ -209,6 +346,45 @@ class CrackOrWackRepository(
                 )
                 ref.set(payload).await()
             }
+            // Ensure corresponding public profile exists for Community Foodies discovery
+            val isVerifiedAdmin = AdminBadgeCatalog.isAdminEmail(auth.currentUser?.email)
+            val publicRef = db.collection("publicProfiles").document(uid)
+            val existingPublic = publicRef.get().await()
+            if (!existingPublic.exists()) {
+                val userSnap = if (existing.exists()) existing else ref.get().await()
+                val userObj = userSnap.toObject(UserProfile::class.java)
+                val safeName = (userObj?.displayName ?: displayName).trim().ifBlank { "Night-Market Taster" }.take(60)
+                val handleSeed = safeName.lowercase().replace(Regex("[^a-z0-9]"), "").take(16).ifBlank { "foodie" }
+                val publicPayload = mapOf(
+                    "userId" to uid,
+                    "publicScope" to "PUBLIC",
+                    "displayName" to safeName,
+                    "avatarHandle" to (userObj?.avatarHandle?.ifBlank { "@${handleSeed}_eats" } ?: "@${handleSeed}_eats").take(36),
+                    "activeMode" to if (userObj?.activeMode == "AVATAR") "AVATAR" else "REAL",
+                    "bio" to (userObj?.bio ?: "Evaluating individual plates from Pure Crack to Wack.").take(240),
+                    "homeCity" to (userObj?.homeCity ?: "Los Angeles, CA").take(80),
+                    "favoriteCuisines" to (userObj?.favoriteCuisines ?: listOf("Japanese", "Korean", "Street Tacos")).take(10),
+                    "realPhotoUrl" to (userObj?.realPhotoUrl ?: photoUrl).take(500),
+                    "mascotAvatarPath" to (userObj?.mascotAvatarPath ?: "").take(500),
+                    "unlockedBadges" to (userObj?.unlockedBadges ?: listOf("Night-Market Initiate")).take(20),
+                    "isAdmin" to isVerifiedAdmin,
+                    "adminBadges" to emptyList<String>(),
+                    "flavorDna" to (userObj?.flavorDnaModel() ?: FlavorDna()).toFirestoreMap(),
+                    "reviewCount" to (userObj?.reviewCount ?: 0L).coerceAtLeast(0L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docPath = publicRef.path
+                publicRef.set(publicPayload).await()
+            } else if (isVerifiedAdmin && existingPublic.getBoolean("isAdmin") != true) {
+                docPath = publicRef.path
+                publicRef.update(
+                    mapOf(
+                        "isAdmin" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -282,6 +458,14 @@ class CrackOrWackRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("publicProfiles").document(uid).update(
+                    mapOf(
+                        "flavorDna" to flavorDna.toFirestoreMap(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -323,6 +507,10 @@ class CrackOrWackRepository(
                 updates["mascotPrompt"] = mascotPrompt.take(200)
             }
             ref.update(updates).await()
+            val publicUpdates = updates.filterKeys { it != "mascotPrompt" }
+            runCatching {
+                db.collection("publicProfiles").document(uid).update(publicUpdates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -506,6 +694,15 @@ class CrackOrWackRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            runCatching {
+                db.collection("publicProfiles").document(uid).update(
+                    mapOf(
+                        "reviewCount" to nextReviewCount,
+                        "unlockedBadges" to nextBadges,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             Result.success(dishId)
         } catch (e: CancellationException) {
@@ -645,6 +842,18 @@ class CrackOrWackRepository(
             for (doc in reviewsSnap.documents) {
                 doc.reference.delete().await()
             }
+            path = "follows"
+            runCatching {
+                val followsSnap = db.collection("follows")
+                    .whereEqualTo("followerId", uid)
+                    .get()
+                    .await()
+                for (doc in followsSnap.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+            path = "publicProfiles/$uid"
+            runCatching { db.collection("publicProfiles").document(uid).delete().await() }
             path = "users/$uid"
             db.collection("users").document(uid).delete().await()
             Result.success(Unit)
@@ -809,6 +1018,37 @@ class CrackOrWackRepository(
                 locationMode = "EXACT_VENUE",
                 cosignCount = 14,
                 callWackCount = 6
+            )
+        )
+
+        fun localPreviewProfiles(): List<PublicFoodieProfile> = listOf(
+            PublicFoodieProfile(
+                id = "preview_chef_1",
+                userId = "preview_chef_1",
+                publicScope = "PUBLIC",
+                displayName = "Kenji Takahashi",
+                avatarHandle = "@yuzu_slayer",
+                activeMode = "AVATAR",
+                bio = "Late-night ramen hunter & crisp-skin connoisseur. Zero mercy for soggy fries.",
+                homeCity = "Los Angeles, CA",
+                favoriteCuisines = listOf("Japanese", "Ramen", "Korean Street Food"),
+                unlockedBadges = listOf("Night-Market Initiate", "Flavor Scout", "360° Plate Scanner", "Bite-Level Critic"),
+                flavorDna = FlavorDna(umami = 9.5, heat = 7.5, acid = 6.5, sweet = 4.5, crunch = 9.0).toFirestoreMap(),
+                reviewCount = 24
+            ),
+            PublicFoodieProfile(
+                id = "preview_chef_2",
+                userId = "preview_chef_2",
+                publicScope = "PUBLIC",
+                displayName = "Maya Lin",
+                avatarHandle = "@acid_and_heat",
+                activeMode = "REAL",
+                bio = "Rating individual plates so you never waste a 45-minute wait on overhyped Wack.",
+                homeCity = "Pasadena, CA",
+                favoriteCuisines = listOf("Sichuan", "Thai", "Gastropub"),
+                unlockedBadges = listOf("Night-Market Initiate", "First Verdict", "Umami Cartographer"),
+                flavorDna = FlavorDna(umami = 8.0, heat = 8.5, acid = 9.0, sweet = 4.0, crunch = 7.5).toFirestoreMap(),
+                reviewCount = 17
             )
         )
     }

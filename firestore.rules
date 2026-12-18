@@ -11,6 +11,14 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'wadie914@gmail.com' &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -99,6 +107,38 @@ service cloud.firestore {
              isValidStringList(data.unlockedBadges, 20) &&
              isValidFlavorMap(data.flavorDna) &&
              data.calibrated is bool &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+               'userId', 'publicScope', 'displayName', 'avatarHandle', 'activeMode',
+               'bio', 'homeCity', 'favoriteCuisines', 'realPhotoUrl',
+               'mascotAvatarPath', 'unlockedBadges', 'flavorDna',
+               'reviewCount', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'publicScope', 'displayName', 'avatarHandle', 'activeMode',
+               'bio', 'homeCity', 'favoriteCuisines', 'realPhotoUrl',
+               'mascotAvatarPath', 'unlockedBadges', 'flavorDna',
+               'reviewCount', 'createdAt', 'updatedAt', 'isAdmin', 'adminBadges'
+             ]) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.publicScope == 'PUBLIC' &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.avatarHandle is string && data.avatarHandle.size() >= 1 && data.avatarHandle.size() <= 36 &&
+             (data.activeMode == 'REAL' || data.activeMode == 'AVATAR') &&
+             data.bio is string && data.bio.size() <= 240 &&
+             data.homeCity is string && data.homeCity.size() <= 80 &&
+             isValidStringList(data.favoriteCuisines, 10) &&
+             data.realPhotoUrl is string && data.realPhotoUrl.size() <= 500 &&
+             data.mascotAvatarPath is string && data.mascotAvatarPath.size() <= 500 &&
+             isValidStringList(data.unlockedBadges, 20) &&
+             (!('isAdmin' in data) || data.isAdmin is bool) &&
+             (!('adminBadges' in data) || isValidStringList(data.adminBadges, 20)) &&
+             isValidFlavorMap(data.flavorDna) &&
              data.reviewCount is int && data.reviewCount >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -201,6 +241,15 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidFollow(data) {
+      return data.keys().hasAll(['followerId', 'targetUserId', 'createdAt']) &&
+             data.keys().hasOnly(['followerId', 'targetUserId', 'createdAt']) &&
+             data.followerId is string && data.followerId.size() >= 1 && data.followerId.size() <= 128 &&
+             data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
+             data.followerId != data.targetUserId &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     // --- COLLECTION: /users/{userId} ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -223,6 +272,45 @@ service cloud.firestore {
                          'favoriteCuisines', 'realPhotoUrl', 'mascotAvatarPath', 'mascotPrompt',
                          'unlockedBadges', 'flavorDna', 'calibrated', 'reviewCount', 'updatedAt'
                        ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- COLLECTION: /publicProfiles/{userId} ---
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) &&
+                    (existing().publicScope == 'PUBLIC' || request.auth.uid == userId);
+      allow list: if isSignedIn() && resource.data.publicScope == 'PUBLIC';
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       isValidPublicProfile(incoming()) &&
+                       (!('isAdmin' in incoming()) || incoming().isAdmin == false || isAdmin()) &&
+                       (!('adminBadges' in incoming()) || incoming().adminBadges.size() == 0 || isAdmin());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().publicScope == existing().publicScope &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Owner updates own public profile (cannot self-escalate isAdmin or adminBadges)
+                         (request.auth.uid == userId &&
+                          (!('isAdmin' in incoming()) || incoming().isAdmin == existing().get('isAdmin', false) || isAdmin()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'displayName', 'avatarHandle', 'activeMode', 'bio', 'homeCity',
+                            'favoriteCuisines', 'realPhotoUrl', 'mascotAvatarPath',
+                            'unlockedBadges', 'flavorDna', 'reviewCount', 'isAdmin', 'updatedAt'
+                          ])) ||
+                         // Action 2: Verified Admin awards or revokes official Admin Badges on any user's profile
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'adminBadges', 'updatedAt'
+                          ]))
+                       );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -334,6 +422,24 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(reviewId) && isValidId(userId) && request.auth.uid == userId;
       }
+    }
+
+    // --- COLLECTION: /follows/{followId} ---
+    match /follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId) &&
+                    (existing().followerId == request.auth.uid || existing().targetUserId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (resource.data.followerId == request.auth.uid || resource.data.targetUserId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(followId) &&
+                       incoming().followerId == request.auth.uid &&
+                       followId == incoming().followerId + '_' + incoming().targetUserId &&
+                       isValidFollow(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidId(followId) && existing().followerId == request.auth.uid;
     }
   }
 }

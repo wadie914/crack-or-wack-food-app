@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -49,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,7 +105,8 @@ fun ViralDishScreen(
     onOpenVenueSheet: () -> Unit,
     onRateThisDish: () -> Unit,
     onRefreshConsensus: () -> Unit,
-    onReactToReview: (DishReview, Boolean) -> Unit
+    onReactToReview: (DishReview, Boolean) -> Unit,
+    onOpenAuthorProfile: (DishReview) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -431,7 +436,7 @@ fun ViralDishScreen(
                     Icon(Icons.Default.RateReview, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = if (isGuestPreview) "Sign In to Rate This Dish" else "Rate This Dish (Crack or Wack)",
+                        text = "Rate & Add Food Photos / 360° Motion",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -499,7 +504,8 @@ fun ViralDishScreen(
                     viewerFlavorDna = viewerFlavorDna,
                     isGuestPreview = isGuestPreview,
                     onCosign = { onReactToReview(rev, true) },
-                    onCallWack = { onReactToReview(rev, false) }
+                    onCallWack = { onReactToReview(rev, false) },
+                    onOpenAuthorProfile = { onOpenAuthorProfile(rev) }
                 )
             }
         }
@@ -514,12 +520,14 @@ fun StructuredReviewCard(
     viewerFlavorDna: FlavorDna,
     isGuestPreview: Boolean,
     onCosign: () -> Unit,
-    onCallWack: () -> Unit
+    onCallWack: () -> Unit,
+    onOpenAuthorProfile: () -> Unit = {}
 ) {
     val accent = scoreAccentColor(review.compositeScore)
     val onAccent = scoreOnAccentColor(review.compositeScore)
     val matchPct = viewerFlavorDna.tasteTwinMatchPercent(review.flavorModel())
     val pins = review.parsedPins()
+    val canOpenProfile = review.authorMode != "ANONYMOUS" && review.userId.isNotBlank()
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -537,14 +545,31 @@ fun StructuredReviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .then(
+                            if (canOpenProfile) {
+                                Modifier
+                                    .clickable(onClick = onOpenAuthorProfile)
+                                    .padding(vertical = 4.dp)
+                                    .testTag("review_author_button_${review.id}")
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     Text(
                         text = review.authorDisplayName.ifBlank { "Night-Market Taster" },
                         style = MaterialTheme.typography.titleMedium,
-                        color = RicePaper
+                        color = if (canOpenProfile) ElectricYuzu else RicePaper
                     )
                     Text(
-                        text = "${review.parsedAuthorMode().name} · $matchPct% Taste Twin · ${review.parsedVisibility().label}",
+                        text = buildString {
+                            append("${review.parsedAuthorMode().name} · $matchPct% Taste Twin")
+                            if (canOpenProfile) append(" · Tap for profile")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = SesameMist
                     )
@@ -565,6 +590,43 @@ fun StructuredReviewCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = RicePaper
                 )
+            }
+
+            // Show interactive 360° Plate Motion capture if attached to this review
+            if (review.scanFrameUrls.size > 1) {
+                InteractivePlateCanvas(
+                    photoRefs = review.scanFrameUrls,
+                    pins = emptyList(),
+                    is3dTurntable = true,
+                    canvasHeightDp = 190
+                )
+            }
+
+            // Show user-attached still food photos (multi-photo strip)
+            val reviewPhotos = remember(review.photoUrls, review.scanFrameUrls) {
+                review.photoUrls
+                    .filter { it.isNotBlank() && !it.startsWith("drawable:") && it !in review.scanFrameUrls }
+                    .distinct()
+            }
+            if (reviewPhotos.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("review_photos_row_${review.id}")
+                ) {
+                    items(reviewPhotos, key = { it }) { photoRef ->
+                        DishPhotoImage(
+                            photoRef = photoRef,
+                            contentDescription = "${review.dishName} photo",
+                            modifier = Modifier
+                                .width(126.dp)
+                                .height(94.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, SmokedSlateBorder, RoundedCornerShape(14.dp))
+                        )
+                    }
+                }
             }
 
             GranularMicroBars(scores = review.granularModel())
@@ -628,11 +690,37 @@ fun StructuredReviewCard(
 fun VenueBottomSheet(
     venue: VenueAggregate,
     onDismiss: () -> Unit,
-    onSelectDish: (ViralDish) -> Unit
+    onSelectDish: (ViralDish) -> Unit,
+    placesService: GooglePlacesService? = null
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = scoreAccentColor(venue.averageCompositeScore)
+    var googleProfilePhotos by remember(venue.venueKey) { mutableStateOf(venue.profilePhotoUrls) }
+    var isLoadingPhotos by remember(venue.venueKey) { mutableStateOf(false) }
+
+    LaunchedEffect(venue.venueKey, placesService) {
+        if (placesService != null && googleProfilePhotos.size < 2) {
+            isLoadingPhotos = true
+            val fetched = placesService.fetchRestaurantProfilePhotos(
+                placeId = venue.placeId,
+                restaurantName = venue.restaurantName,
+                address = venue.address,
+                latitude = venue.latitude,
+                longitude = venue.longitude,
+                maxPhotos = 2
+            )
+            googleProfilePhotos = (googleProfilePhotos + fetched).distinct().take(2)
+            isLoadingPhotos = false
+        }
+    }
+
+    val galleryPhotos = remember(googleProfilePhotos, venue.dishes) {
+        (googleProfilePhotos + venue.dishes.map { it.coverPhotoRef })
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(6)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -642,6 +730,7 @@ fun VenueBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -670,6 +759,73 @@ fun VenueBottomSheet(
                         color = scoreOnAccentColor(venue.averageCompositeScore),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                }
+            }
+
+            if (galleryPhotos.isNotEmpty() || isLoadingPhotos) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (googleProfilePhotos.isNotEmpty()) {
+                                "Restaurant Profile & Dish Photos"
+                            } else {
+                                "Restaurant & Dish Photos"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = RicePaper
+                        )
+                        if (isLoadingPhotos) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = CrackTealGlow,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("venue_sheet_photo_gallery")
+                    ) {
+                        items(galleryPhotos, key = { it }) { photoRef ->
+                            val isGoogleProfilePhoto = photoRef in googleProfilePhotos
+                            Box(
+                                modifier = Modifier
+                                    .width(164.dp)
+                                    .height(110.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.dp, SmokedSlateBorder, RoundedCornerShape(16.dp))
+                            ) {
+                                DishPhotoImage(
+                                    photoRef = photoRef,
+                                    contentDescription = "${venue.restaurantName} photo",
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isGoogleProfilePhoto) {
+                                    Surface(
+                                        color = CharredUbeDeep.copy(alpha = 0.82f),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Google Profile",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CrackTealGlow,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
